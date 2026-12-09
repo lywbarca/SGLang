@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_EXT_DIR = "/home/nolan/lyw/sglang-anybcq-ext"
+_DEFAULT_EXT_DIR = "/home/nolan/moe/sglang-anybcq-ext"
 _NATIVE_MODULE = None
 _SHARED_WORKSPACES: Dict[Tuple[int, int, int], Dict[str, torch.Tensor]] = {}
 

@@ -22,14 +22,14 @@ into upstream SGLang (`main @ d9c0e50875`) for Qwen3-30B-A3B on NVIDIA Jetson AG
 
 Compiled native extensions (`_resident_cuda`, `_uma`, `_cache`, `libsingle_fixed.so`, `liburing.so.2.5`)
 and the `mpmoe` runtime wrapper live outside this repo. Point `SGLANG_ANYBCQ_EXT_DIR` to the extension
-directory (default on Thor: `/home/nolan/lyw/sglang-anybcq-ext`).
+directory (default on Thor: `/home/nolan/moe/sglang-anybcq-ext`).
 
 ## Modes & Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `SGLANG_ANYBCQ_CACHE_MODE` | `resident` | One of `resident`, `demand`, `mpmoe_off`, `mpmoe_on` |
-| `SGLANG_ANYBCQ_EXT_DIR` | `/home/nolan/lyw/sglang-anybcq-ext` | Path to native AnyBCQ / `mpmoe` extensions |
+| `SGLANG_ANYBCQ_EXT_DIR` | `/home/nolan/moe/sglang-anybcq-ext` | Path to native AnyBCQ / `mpmoe` extensions |
 | `SGLANG_ANYBCQ_PACKED_WEIGHTS` | `/home/nolan/moe/weights/mixed.bin` | Local NVMe packed AnyBCQ bit-plane file |
 | `SGLANG_ANYBCQ_PREDICTOR_PATH` | `/mnt/user-ssd/tomorin/xc/models/qwen3-predictor-fp16.pt` | 48-layer FP16 precision/prefetch/decider checkpoint |
 | `SGLANG_ANYBCQ_CACHE_BYTES` | `3221225472` (3 GiB) | UMA expert cache budget |

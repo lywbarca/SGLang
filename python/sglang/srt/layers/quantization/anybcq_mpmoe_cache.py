@@ -32,7 +32,7 @@ import torch.nn.functional as F
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_EXT_DIR = "/home/nolan/lyw/sglang-anybcq-ext"
+_DEFAULT_EXT_DIR = "/home/nolan/moe/sglang-anybcq-ext"
 _DEFAULT_PACKED_WEIGHTS = "/home/nolan/moe/weights/mixed.bin"
 _DEFAULT_PREDICTOR_PATH = "/mnt/user-ssd/tomorin/xc/models/qwen3-predictor-fp16.pt"
 _DEFAULT_CACHE_BYTES = 3 * 1024**3  # 3 GiB Thor budget
