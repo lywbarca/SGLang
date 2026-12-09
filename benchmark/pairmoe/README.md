@@ -39,8 +39,11 @@ directory (default on Thor: `/home/nolan/moe/sglang-anybcq-ext`).
 ## Running the 10x ShareGPT 512->15 Benchmark on Thor
 
 ```bash
+# Shared Thor venv lives at /home/nolan/moe/.venv-sglang.
+# Prefix PYTHONPATH=$PWD/python so each developer's clone is isolated cleanly.
+PYTHONPATH=$PWD/python \
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
-/home/nolan/lyw/.venv-sglang/bin/python benchmark/pairmoe/bench_sglang_mpmoe.py \
+/home/nolan/moe/.venv-sglang/bin/python benchmark/pairmoe/bench_sglang_mpmoe.py \
     --mode mpmoe_on --tag eval --disable-overlap
 ```
 
