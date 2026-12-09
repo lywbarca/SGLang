@@ -21,6 +21,7 @@ QuantMetadataSource: TypeAlias = Literal[
     "quantization_config",
     "text_config.quantization_config",
     "compression_config",
+    "anybcq",
 ]
 ConfigMapping: TypeAlias = Mapping[str, Any] | PretrainedConfig
 
@@ -69,6 +70,10 @@ def _select_hf_quant_metadata(
     if value is not None:
         return "compression_config", value
 
+    value = config.get("anybcq")
+    if value is not None:
+        return "anybcq", value
+
     return None
 
 
@@ -90,6 +95,8 @@ def resolve_checkpoint_quant_spec(
     source, value = selected
     config = _as_config_mapping(value, source)
     copied_config = deepcopy(dict(config))
+    if source == "anybcq" and "quant_method" not in copied_config:
+        copied_config["quant_method"] = "anybcq"
     declared_method = copied_config.get("quant_method")
     return CheckpointQuantSpec(
         declared_method=(declared_method if isinstance(declared_method, str) else None),

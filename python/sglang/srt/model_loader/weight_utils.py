@@ -1357,8 +1357,14 @@ def safetensors_weights_iterator(
                 for name in sorted(result.keys()):
                     yield name, result[name]
         else:
+            _skip_anybcq_experts = (
+                os.environ.get("SGLANG_ANYBCQ_CACHE_MODE", "resident").strip().lower()
+                != "resident"
+            )
             with safetensors.safe_open(st_file, framework="pt", device="cpu") as f:
                 for name in f.keys():
+                    if _skip_anybcq_experts and ".mlp.experts." in name:
+                        continue
                     yield name, f.get_tensor(name)
         if drop_cache_after_load:
             _drop_file_cache_after_load(st_file)
@@ -1584,13 +1590,24 @@ def buffered_multi_thread_safetensors_weights_iterator(
         not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0
     )
 
+    _skip_anybcq_experts = (
+        os.environ.get("SGLANG_ANYBCQ_CACHE_MODE", "resident").strip().lower()
+        != "resident"
+    )
+
     def _load_file(st_file: str):
         if disable_mmap:
             with open(st_file, "rb") as f:
                 result = safetensors.torch.load(f.read())
+                if _skip_anybcq_experts:
+                    result = {k: v for k, v in result.items() if ".mlp.experts." not in k}
         else:
             with safetensors.safe_open(st_file, framework="pt", device="cpu") as f:
-                result = {k: f.get_tensor(k) for k in f.keys()}
+                result = {
+                    k: f.get_tensor(k)
+                    for k in f.keys()
+                    if not (_skip_anybcq_experts and ".mlp.experts." in k)
+                }
         return result
 
     # Sliding window: max_workers loading + 1 prefetched.

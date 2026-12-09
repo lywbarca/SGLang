@@ -2059,6 +2059,11 @@ class ModelConfig:
             # compressed-tensors uses a "compression_config" key
             quant_cfg = getattr(self.hf_config, "compression_config", None)
         if quant_cfg is None:
+            anybcq_cfg = getattr(self.hf_config, "anybcq", None)
+            if isinstance(anybcq_cfg, dict):
+                quant_cfg = dict(anybcq_cfg)
+                quant_cfg.setdefault("quant_method", "anybcq")
+        if quant_cfg is None:
             # check if is modelopt or mixed-precision model -- Both of them don't have corresponding field
             # in hf `config.json` but has a standalone `hf_quant_config.json` in the root directory
             # example: https://huggingface.co/nvidia/Llama-3.1-8B-Instruct-FP8/tree/main
@@ -2355,6 +2360,7 @@ class ModelConfig:
             "w8a8_int8",
             "w8a8_fp8",
             "moe_wna16",
+            "anybcq",
             "w4afp8",
             "petit_nvfp4",
             "quark",

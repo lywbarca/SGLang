@@ -864,6 +864,8 @@ class Qwen3MoeDecoderLayer(nn.Module):
             (attn, self.input_layernorm),
             (ffn, self.post_attention_layernorm),
         )
+        import os as _os
+        self._anybcq_prof_layers = bool(_os.environ.get("SGLANG_ANYBCQ_PROFILE_OUT"))
 
     def _make_attention(
         self, config: Qwen3MoeConfig, layer_id: int, **kwargs
@@ -919,6 +921,34 @@ class Qwen3MoeDecoderLayer(nn.Module):
         **kwargs,
     ) -> torch.Tensor:
 
+        if not self._anybcq_prof_layers:
+            hidden_states = self.attn_boundary.prepare(
+                hidden_states,
+                forward_batch,
+                capture_gathered=captured_last_layer_outputs,
+                capture=capture_output,
+                **kwargs,
+            )
+
+            if hidden_states.shape[0] != 0:
+                hidden_states = self.self_attn(
+                    positions=positions,
+                    hidden_states=hidden_states,
+                    forward_batch=forward_batch,
+                )
+
+            hidden_states = self.attn_boundary.finish(hidden_states, forward_batch)
+            hidden_states = self.ffn_boundary.prepare(hidden_states, forward_batch)
+
+            hidden_states = self.mlp(hidden_states, forward_batch)
+            hidden_states = self.ffn_boundary.finish(hidden_states, forward_batch)
+            return hidden_states
+
+        import time as _t
+        from sglang.srt.layers.quantization.anybcq_mpmoe_cache import get_global_mpmoe_runtime
+        _rt = get_global_mpmoe_runtime()
+        _pfx = "prefill_" if (_rt is not None and _rt.is_prefill) else "decode_"
+        _t0 = _t.perf_counter_ns()
         hidden_states = self.attn_boundary.prepare(
             hidden_states,
             forward_batch,
@@ -926,20 +956,57 @@ class Qwen3MoeDecoderLayer(nn.Module):
             capture=capture_output,
             **kwargs,
         )
-
+        _t1 = _t.perf_counter_ns()
         if hidden_states.shape[0] != 0:
-            hidden_states = self.self_attn(
+            _s = self.self_attn.forward_prepare(
                 positions=positions,
                 hidden_states=hidden_states,
                 forward_batch=forward_batch,
             )
-
+            _t2 = _t.perf_counter_ns()
+            _hs, _fb, _inner = _s
+            if _inner is not None:
+                _q, _k, _v, _fb2 = _inner
+                _must_save = self.self_attn._used_fused_qk_norm_rope_last_call
+                _save_kv = _must_save or not (
+                    enable_fused_set_kv_buffer(_fb)
+                    and self.self_attn.compatible_with_fused_kv_buffer
+                )
+                _attn_out = self.self_attn.attn(_q, _k, _v, _fb2, save_kv_cache=_save_kv)
+                _t3 = _t.perf_counter_ns()
+                hidden_states, _ = self.self_attn.o_proj(_attn_out)
+                _t4 = _t.perf_counter_ns()
+            else:
+                hidden_states = _hs
+                _t3 = _t4 = _t2
+        else:
+            _t2 = _t3 = _t4 = _t1
         hidden_states = self.attn_boundary.finish(hidden_states, forward_batch)
         hidden_states = self.ffn_boundary.prepare(hidden_states, forward_batch)
-
-        hidden_states = self.mlp(hidden_states, forward_batch)
+        _t5 = _t.perf_counter_ns()
+        if isinstance(self.mlp, Qwen3MoeSparseMoeBlock) and hidden_states.shape[0] > 0:
+            _nt, _hd = hidden_states.shape
+            _h2 = hidden_states.view(-1, _hd)
+            _rl, _ = self.mlp.gate(_h2)
+            _to = self.mlp.topk(_h2, _rl)
+            _t6 = _t.perf_counter_ns()
+            hidden_states = self.mlp.experts(_h2, _to).view(_nt, _hd)
+            _t7 = _t.perf_counter_ns()
+        else:
+            _t6 = _t5
+            hidden_states = self.mlp(hidden_states, forward_batch)
+            _t7 = _t.perf_counter_ns()
         hidden_states = self.ffn_boundary.finish(hidden_states, forward_batch)
-
+        _t8 = _t.perf_counter_ns()
+        if _rt is not None:
+            _rt.record_timing(_pfx + "attn_prep_ns", _t1 - _t0)
+            _rt.record_timing(_pfx + "qkv_rope_ns", _t2 - _t1)
+            _rt.record_timing(_pfx + "attn_core_ns", _t3 - _t2)
+            _rt.record_timing(_pfx + "oproj_ns", _t4 - _t3)
+            _rt.record_timing(_pfx + "post_norm_ns", _t5 - _t4)
+            _rt.record_timing(_pfx + "mlp_gate_topk_ns", _t6 - _t5)
+            _rt.record_timing(_pfx + "mlp_experts_ns", _t7 - _t6)
+            _rt.record_timing(_pfx + "ffn_finish_ns", _t8 - _t7)
         return hidden_states
 
     def op_comm_prepare_attn(
@@ -1048,6 +1115,26 @@ class Qwen3MoeForCausalLM(nn.Module):
         )
         self.logits_processor = LogitsProcessor(config)
         self.capture_aux_hidden_states = False
+        self._use_anybcq_mpmoe_cache = (
+            quant_config is not None
+            and quant_config.get_name() == "anybcq"
+            and getattr(quant_config, "cache_mode", "resident") != "resident"
+        )
+        if self._use_anybcq_mpmoe_cache:
+            from sglang.srt.layers.quantization.anybcq_mpmoe_cache import (
+                get_global_mpmoe_runtime,
+            )
+
+            for _lid in range(self.start_layer, self.end_layer):
+                _layer = self.model.layers[_lid]
+
+                def _on_input_norm(_mod, _inp, _out, lid=_lid):
+                    rt = get_global_mpmoe_runtime()
+                    if rt is not None:
+                        normed = _out[0] if isinstance(_out, tuple) else _out
+                        rt.on_input_layernorm(lid, normed)
+
+                _layer.input_layernorm.register_forward_hook(_on_input_norm)
         # IPC loading bypasses load_weights(), so initialize the EPLB descriptor here.
         self.routed_experts_weights_of_layer = LazyValue(
             lambda: {
@@ -1077,23 +1164,60 @@ class Qwen3MoeForCausalLM(nn.Module):
         input_embeds: torch.Tensor = None,
         pp_proxy_tensors: Optional[PPProxyTensors] = None,
     ) -> torch.Tensor:
+        _anybcq_rt = None
+        _anybcq_t0 = 0
+        if self._use_anybcq_mpmoe_cache:
+            from sglang.srt.layers.quantization.anybcq_mpmoe_cache import (
+                get_global_mpmoe_runtime,
+            )
 
-        hidden_states = self.model(
-            input_ids,
-            positions,
-            forward_batch,
-            input_embeds,
-            pp_proxy_tensors=pp_proxy_tensors,
-        )
+            _anybcq_rt = get_global_mpmoe_runtime()
+            if _anybcq_rt is not None:
+                _anybcq_rt.begin_forward(is_prefill=forward_batch.forward_mode.is_extend())
+                if _anybcq_rt._profile_out:
+                    import time as _time
+                    _anybcq_t0 = _time.perf_counter_ns()
+
+        if (
+            _anybcq_rt is not None
+            and _anybcq_rt.use_full_decode_graphs
+            and not _anybcq_rt.is_prefill
+            and input_embeds is None
+            and input_ids is not None
+            and input_ids.shape[0] == 1
+            and not self.capture_aux_hidden_states
+            and self.pp_group.world_size == 1
+            and get_parallel().attn_tp_size == 1
+            and not forward_batch.can_run_tbo
+        ):
+            hidden_states = _anybcq_rt.forward_decode_bs1(
+                self.model, input_ids, positions, forward_batch
+            )
+        else:
+            hidden_states = self.model(
+                input_ids,
+                positions,
+                forward_batch,
+                input_embeds,
+                pp_proxy_tensors=pp_proxy_tensors,
+            )
 
         aux_hidden_states = None
         if self.capture_aux_hidden_states:
             hidden_states, aux_hidden_states = hidden_states
 
         if self.pp_group.is_last_rank:
+            _lm_t0 = _time.perf_counter_ns() if _anybcq_t0 else 0
             logits_output = self.logits_processor(
                 input_ids, hidden_states, self.lm_head, forward_batch, aux_hidden_states
             )
+            if _anybcq_t0:
+                _now = _time.perf_counter_ns()
+                if not _anybcq_rt.is_prefill:
+                    _anybcq_rt.record_timing("decode_lm_head_ns", _now - _lm_t0)
+                    _anybcq_rt.record_timing("decode_model_fwd_ns", _now - _anybcq_t0)
+                else:
+                    _anybcq_rt.record_timing("prefill_model_fwd_ns", _now - _anybcq_t0)
             return logits_output
         else:
             return hidden_states

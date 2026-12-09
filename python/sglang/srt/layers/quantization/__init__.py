@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Dict, Type
 
+from sglang.srt.layers.quantization.anybcq import AnyBCQConfig
 from sglang.srt.layers.quantization.auto_round import AutoRoundConfig
 from sglang.srt.layers.quantization.awq import (
     AWQConfig,
@@ -83,6 +84,7 @@ BASE_QUANTIZATION_METHODS: Dict[str, Type[QuantizationConfig]] = {
     "gguf": GGUFConfig,
     "gptq_marlin": GPTQMarlinConfig,
     "moe_wna16": MoeWNA16Config,
+    "anybcq": AnyBCQConfig,
     "compressed-tensors": CompressedTensorsConfig,
     "w4afp8": W4AFp8Config,
     "petit_nvfp4": PetitNvFp4Config,
